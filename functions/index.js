@@ -6,6 +6,9 @@ import openrouterAPIKey from './openrouterAPIKey.json' with { type: "json" } ;
 import embedWorkerKey from './embedWorkerKey.json' with { type: "json" } ;
 
 const EMBED_WORKER_URL = 'https://law-embed.lawmachine.workers.dev/api/embed';
+// LLM qua Workers AI (cùng Worker, cùng x-key). Worker chỉ cho LLM dùng tới ~5.000 neuron/ngày để
+// chừa phần còn lại cho embedding; vượt mức trả 429 -> askLawAI tự chuyển sang OpenRouter.
+const WORKER_CHAT_URL = 'https://law-embed.lawmachine.workers.dev/v1/chat/completions';
 
 // URI đọc từ functions/.env (gitignored, Firebase tự nạp khi deploy).
 // Hiện trỏ Mongo Oracle (user lawapp: chỉ đọc, ghi được AILawJobs).
@@ -443,19 +446,33 @@ export const askLawAI = onRequest(
     // Model miễn phí (mặc định) cho người dùng bản Free.
     // Lưu ý: slug ':free' có thể bị OpenRouter khai tử bất cứ lúc nào (trả 404
     // kèm gợi ý dùng bản trả phí) -> đã bỏ 'qwen/qwen3-next-80b-a3b-instruct:free'.
-    const FREE_MODELS = [
+    // Tên bắt đầu '@cf/' = Workers AI (miễn phí trong hạn mức ngày), còn lại = OpenRouter.
+    const WORKER_FREE_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+    const WORKER_PREMIUM_MODEL = '@cf/qwen/qwen3.8-27b';
+    const OPENROUTER_FREE_MODELS = [
       'google/gemma-4-31b-it:free',
       'google/gemma-4-26b-a4b-it:free',
       // 'qwen/qwen3.8-27b:free',
     ];
+    // Free: Worker gemma -> OpenRouter gemma :free.
+    const FREE_MODELS = [WORKER_FREE_MODEL, ...OPENROUTER_FREE_MODELS];
 
-    // Model trả phí (chất lượng cao hơn) — thử TRƯỚC cho Premium / lượt dùng thử,
-    // sau đó mới fallback sang model free để không bao giờ trả lỗi trắng.
+    // Model trả phí trên OpenRouter. gemma-4-26b bản TRẢ PHÍ (không ':free', ~20đ/câu) là chốt
+    // chặn: Premium + 3 lượt dùng thử (app gửi plan 'premium') KHÔNG được rơi xuống ':free'
+    // (hay hết lượt) chỉ vì qwen quá tải / Worker đã chạm mức neuron.
     const PAID_MODELS = [
-    'qwen/qwen3.8-27b'
+    'qwen/qwen3.8-27b',
+    'google/gemma-4-26b-a4b-it',
   ];
 
-    const PREMIUM_MODELS = [...PAID_MODELS, ...FREE_MODELS];
+    // Premium + lượt dùng thử: Worker qwen -> OpenRouter qwen -> OpenRouter gemma (trả phí)
+    // -> Worker gemma -> OpenRouter :free, để không bao giờ trả lỗi trắng.
+    const PREMIUM_MODELS = [
+      WORKER_PREMIUM_MODEL,
+      ...PAID_MODELS,
+      WORKER_FREE_MODEL,
+      ...OPENROUTER_FREE_MODELS,
+    ];
 
     const MODELS = isPremium ? PREMIUM_MODELS : FREE_MODELS;
     console.log(`Plan: ${plan} → dùng ${MODELS.length} model`);
@@ -775,14 +792,17 @@ ${context}`,
       // dùng không cần biết chi tiết kỹ thuật; hết model thì báo nâng cấp.
       for (const model of MODELS) {
         console.log(`Thử model: ${model}`);
+        const onWorker = model.startsWith('@cf/');
         let r;
         try {
-          r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          r = await fetch(onWorker ? WORKER_CHAT_URL : 'https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
-            headers: {
-              Authorization: `${openrouterAPIKey.openrouter_api_key}`,
-              'Content-Type': 'application/json',
-            },
+            headers: onWorker
+              ? { 'x-key': embedWorkerKey.key, 'Content-Type': 'application/json' }
+              : {
+                  Authorization: `${openrouterAPIKey.openrouter_api_key}`,
+                  'Content-Type': 'application/json',
+                },
             body: JSON.stringify({
               model,
               // System đứng đầu để model bám quy tắc định dạng; lượt trước
