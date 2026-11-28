@@ -4,8 +4,9 @@
 //    chỉ tải delta phần thiếu). Trả về cache mới nhất.
 //  - loadSuggestMap(): đọc file -> map { [_id]: tên } để tra nhanh lawRelated.
 import { Dirs, FileSystem } from 'react-native-file-access';
+import { API_BASE } from '../utils/apiConfig';
 
-export const CF_BASE = 'https://us-central1-project2-197c0.cloudfunctions.net';
+export const CF_BASE = API_BASE;
 export const SUGGEST_FILE = Dirs.CacheDir + '/suggestIndex.json';
 const DESC_BATCH = 400; // số _id mỗi lần gọi getSuggestDescs (tránh $in quá lớn)
 

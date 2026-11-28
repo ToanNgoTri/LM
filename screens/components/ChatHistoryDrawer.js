@@ -252,7 +252,7 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
               <Text style={styles.planFree} numberOfLines={1}>
                 Bản Free
                 {trialRemaining > 0
-                  ? ` · còn ${trialRemaining}/${trialTotal} lượt thử`
+                  ? ` · còn ${trialRemaining}/${trialTotal} lượt Premium hôm nay`
                   : ''}
               </Text>
             )}

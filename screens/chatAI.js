@@ -25,6 +25,7 @@ import MicButton from './components/MicButton';
 import { splitLawLinks } from '../utils/lawLinks';
 import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
 import { Text, TextInput, useTheme, useThemedStyles } from '../theme';
+import { API_BASE } from '../utils/apiConfig';
 import {
   loadHistory,
   saveHistory,
@@ -51,11 +52,10 @@ const INPUT_BAR_GAP = 10;
 // Cách đáy bao nhiêu thì hiện nút "cuộn xuống cuối".
 const SCROLL_DOWN_SHOW_PX = 250;
 
-const API_URL = 'https://us-central1-project2-197c0.cloudfunctions.net/askLawAI';
+const API_URL = `${API_BASE}/askLawAI`;
 // Lấy lại câu trả lời mà server vẫn sinh tiếp khi app bị HĐH tạm dừng (user out
 // ra app khác). Xem functions/index.js -> getLawAIAnswer.
-const ANSWER_URL =
-  'https://us-central1-project2-197c0.cloudfunctions.net/getLawAIAnswer';
+const ANSWER_URL = `${API_BASE}/getLawAIAnswer`;
 // Nhịp hỏi lại server khi câu trả lời còn đang được sinh.
 const RESUME_POLL_MS = 1500;
 // Trần chờ khi resume (~90s) — đủ cho một câu dài, tránh hỏi vô hạn.
@@ -788,7 +788,7 @@ const scheduleNextChar = useCallback(() => {
         {
           id: `trial-${Date.now()}`,
           role: 'assistant',
-          text: 'Bạn đã dùng hết lượt dùng thử Premium. Các câu hỏi tiếp theo sẽ dùng model miễn phí. Nâng cấp bản có phí để tiếp tục dùng model chất lượng cao.',
+          text: 'Bạn đã dùng hết lượt Premium miễn phí hôm nay. Các câu hỏi tiếp theo sẽ dùng model miễn phí, ngày mai bạn lại có thêm lượt Premium. Nâng cấp bản có phí để dùng model chất lượng cao không giới hạn.',
           timestamp: new Date(),
         },
       ]);
@@ -1123,6 +1123,8 @@ try {
 
     // Bỏ lời chào + các bubble thông báo (lỗi, hết lượt dùng thử) khỏi history
     // để LLM không coi chúng là nội dung hội thoại.
+    // `messages` chỉ là cuộc trò chuyện đang mở (đổi cuộc thì switchConversation
+    // thay hẳn) -> gửi cả cuộc này, không dính các cuộc cũ trong lịch sử.
     const history = messages
       .filter(
         m =>

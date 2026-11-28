@@ -7,16 +7,23 @@ import embedWorkerKey from './embedWorkerKey.json' with { type: "json" } ;
 
 const EMBED_WORKER_URL = 'https://law-embed.lawmachine.workers.dev/api/embed';
 
+// URI đọc từ functions/.env (gitignored, Firebase tự nạp khi deploy).
+// Hiện trỏ Mongo Oracle (user lawapp: chỉ đọc, ghi được AILawJobs).
+// Oracle chết -> đổi 2 biến này về URI Mongo công ty rồi deploy lại.
+// Lúc firebase CLI phân tích code để deploy, .env chưa được nạp -> chỉ bắt buộc khi chạy thật
+// (K_SERVICE do Cloud Run đặt). Placeholder không kết nối gì vì MongoClient chỉ nối khi dùng.
+function requireEnv(k) {
+  const v = process.env[k];
+  if (v) return v;
+  if (process.env.K_SERVICE) throw new Error(`Thiếu biến môi trường ${k} (functions/.env)`);
+  return 'mongodb://127.0.0.1:1/?directConnection=true';
+}
+
 // Mongo metadata (LawCollection, LawSearchContent, LawSearchDescription).
-const client = new MongoClient(
-  'mongodb://thuvienphapluat:ZvQn9683p8NnPXFMdR1VX53HTK3Da1WqyXJpvtgMMASTRdDkyu87lFAL7aR5DiiN@46.225.145.42:6980/?directConnection=true',
-);
+const client = new MongoClient(requireEnv('MONGODB_URI'));
 
 // Mongo ragdb: collection `chunks` + index $vectorSearch — nguồn RAG cho askLawAI
-// (thay Firestore findNearest). TODO: nên chuyển cred sang Secret Manager.
-const ragClient = new MongoClient(
-  'mongodb://root:sebHiv-sekdup-gymfu1@46.225.145.42:27017/ragdb?authSource=admin&directConnection=true',
-);
+const ragClient = new MongoClient(requireEnv('MONGODB_URI_RAG'));
 const RAG_DB = 'ragdb';
 const RAG_CHUNKS = 'chunks';
 const RAG_VECTOR_INDEX = 'vector_index';
@@ -466,22 +473,38 @@ export const askLawAI = onRequest(
       // Luôn đọc body dạng text rồi tự parse: khi dịch vụ lỗi, body có thể là
       // TEXT (Cloudflare "error code: 1033"...) -> gọi thẳng .json() sẽ ném
       // SyntaxError và lỗi kỹ thuật đó lọt nguyên văn ra bubble chat.
+      // Câu hỏi nối tiếp ("còn trường hợp kia thì sao?") thường cụt, tự nó
+      // không đủ nghĩa để tìm đúng Điều luật -> tìm thêm bằng câu hỏi TRƯỚC
+      // ghép với câu mới, rồi gộp 2 kết quả (mỗi chunk lấy điểm cao hơn). Đổi
+      // chủ đề thì vector của riêng câu mới vẫn thắng nên không bị kéo lệch.
+      const prevQuestion = [...(Array.isArray(history) ? history : [])]
+        .reverse()
+        .find(m => m?.role === 'user' && typeof m.content === 'string' && m.content.trim())
+        ?.content.trim();
+      const embedInputs = prevQuestion
+        ? [question, `${prevQuestion.slice(0, 1000)}\n${question}`]
+        : [question];
+
       const embedVia = async (label, url, init, pick) => {
         const res = await fetch(url, init);
         const body = await res.text();
         if (!res.ok) {
           throw new Error(`${label} HTTP ${res.status}: ${body.slice(0, 200)}`);
         }
-        const v = pick(JSON.parse(body));
-        if (!Array.isArray(v) || !v.length) {
+        const vs = pick(JSON.parse(body));
+        if (
+          !Array.isArray(vs) ||
+          vs.length !== embedInputs.length ||
+          !vs.every(v => Array.isArray(v) && v.length)
+        ) {
           throw new Error(`${label} trả vector rỗng: ${body.slice(0, 200)}`);
         }
-        return v;
+        return vs;
       };
 
-      let questionVector = null;
+      let queryVectors = null;
       try {
-        questionVector = await embedVia(
+        queryVectors = await embedVia(
           'Worker',
           EMBED_WORKER_URL,
           {
@@ -490,15 +513,15 @@ export const askLawAI = onRequest(
               'Content-Type': 'application/json',
               'x-key': embedWorkerKey.key,
             },
-            body: JSON.stringify({ model: 'bge-m3', input: question }),
+            body: JSON.stringify({ model: 'bge-m3', input: embedInputs }),
             signal: AbortSignal.timeout(10000),
           },
-          d => d?.embeddings?.[0],
+          d => d?.embeddings,
         );
       } catch (e) {
         console.error('Embed Worker lỗi, chuyển sang OpenRouter:', e?.message);
         try {
-          questionVector = await embedVia(
+          queryVectors = await embedVia(
             'OpenRouter',
             'https://openrouter.ai/api/v1/embeddings',
             {
@@ -507,17 +530,23 @@ export const askLawAI = onRequest(
                 Authorization: `${openrouterAPIKey.openrouter_api_key}`,
                 'Content-Type': 'application/json',
               },
-              body: JSON.stringify({ model: 'baai/bge-m3', input: question }),
+              body: JSON.stringify({ model: 'baai/bge-m3', input: embedInputs }),
               signal: AbortSignal.timeout(20000),
             },
-            d => d?.data?.[0]?.embedding,
+            // OpenRouter trả data[] kèm index -> xếp lại cho chắc đúng thứ tự.
+            d =>
+              Array.isArray(d?.data)
+                ? [...d.data]
+                    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+                    .map(x => x?.embedding)
+                : null,
           );
         } catch (e2) {
           console.error('Embed OpenRouter cũng lỗi:', e2?.message);
-          questionVector = null;
+          queryVectors = null;
         }
       }
-      if (!Array.isArray(questionVector) || !questionVector.length) {
+      if (!Array.isArray(queryVectors) || !queryVectors.length) {
         // Không embed được thì không thể tra cứu -> báo bằng lời người dùng hiểu
         // được, kèm code để app tự chọn câu chữ phù hợp.
         const payload = {
@@ -548,12 +577,12 @@ export const askLawAI = onRequest(
       const SEMANTIC_TIE = 0.02; // chênh lệch cosine coi như "đúng ngang nhau"
 
       const ragCol = ragClient.db(RAG_DB).collection(RAG_CHUNKS);
-      const docs = await ragCol.aggregate([
+      const searchBy = queryVector => ragCol.aggregate([
         {
           $vectorSearch: {
             index: RAG_VECTOR_INDEX,
             path: 'embedding',
-            queryVector: questionVector,
+            queryVector,
             numCandidates: Math.max(CANDIDATES * 10, 200), // rộng hơn limit để tăng recall
             limit: CANDIDATES,
           },
@@ -566,6 +595,18 @@ export const askLawAI = onRequest(
           },
         },
       ]).toArray();
+
+      // Gộp kết quả các vector (câu mới / câu trước + câu mới): cùng chunk thì
+      // giữ điểm cao hơn. Điểm đều là cosine nên so trực tiếp được.
+      const merged = new Map();
+      for (const list of await Promise.all(queryVectors.map(searchBy))) {
+        for (const d of list) {
+          const key = String(d._id);
+          const old = merged.get(key);
+          if (!old || (d.score ?? 0) > (old.score ?? 0)) merged.set(key, d);
+        }
+      }
+      const docs = [...merged.values()];
 
       if (!docs.length) {
         answer = 'Không tìm thấy dữ liệu.';
@@ -744,7 +785,9 @@ ${context}`,
             },
             body: JSON.stringify({
               model,
-              messages: [...history, systemMsg, userMsg],
+              // System đứng đầu để model bám quy tắc định dạng; lượt trước
+              // nằm giữa làm bối cảnh cho câu hỏi nối tiếp.
+              messages: [systemMsg, ...history, userMsg],
               temperature: 0.2,
               // 500 token chỉ ~1.500 ký tự tiếng Việt -> câu dài bị cắt ngang.
               max_tokens: 4096,

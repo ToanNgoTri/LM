@@ -6,7 +6,7 @@ import React, {
   useCallback,
   useRef,
 } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { Dirs, FileSystem } from 'react-native-file-access';
 import {
   SUBSCRIPTION_SKUS,
@@ -47,16 +47,25 @@ async function writeCache(data) {
   } catch (_) {}
 }
 
-// ── Dùng thử Premium: máy mới cài được TRIAL_TOTAL lượt hỏi chất lượng cao ──
-// Đếm lượt lưu trong DocumentDir: còn qua các lần cập nhật app, mất khi user
-// xoá app (coi như "máy mới tải" -> đúng ý nghĩa dùng thử cho người mới).
+// ── Lượt Premium miễn phí: mỗi NGÀY được TRIAL_TOTAL lượt hỏi chất lượng cao ──
+// Đếm lượt lưu trong DocumentDir kèm ngày (giờ máy). Sang ngày mới thì số lượt
+// đã dùng về 0 -> lại có đủ TRIAL_TOTAL lượt.
 export const TRIAL_TOTAL = 3;
 const TRIAL_FILE = Dirs.DocumentDir + '/premium-trial.json';
+
+// Ngày theo giờ máy dạng YYYY-MM-DD (không dùng UTC: VN lệch 7 giờ).
+function todayKey() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 
 async function readTrialUsed() {
   try {
     if (await FileSystem.exists(TRIAL_FILE)) {
       const d = JSON.parse(await FileSystem.readFile(TRIAL_FILE, 'utf8'));
+      // File bản cũ (đếm trọn đời) không có `day` -> coi như ngày khác, reset.
+      if (d?.day !== todayKey()) return 0;
       const n = Number(d?.used);
       if (Number.isFinite(n) && n > 0) return Math.min(n, TRIAL_TOTAL);
     }
@@ -66,7 +75,11 @@ async function readTrialUsed() {
 
 async function writeTrialUsed(used) {
   try {
-    await FileSystem.writeFile(TRIAL_FILE, JSON.stringify({ used }), 'utf8');
+    await FileSystem.writeFile(
+      TRIAL_FILE,
+      JSON.stringify({ used, day: todayKey() }),
+      'utf8',
+    );
   } catch (_) {}
 }
 
@@ -76,17 +89,34 @@ function usePremiumTrial() {
   const [trialUsed, setTrialUsed] = useState(TRIAL_TOTAL);
   const [trialLoaded, setTrialLoaded] = useState(false);
   const usedRef = useRef(TRIAL_TOTAL);
+  const dayRef = useRef(null); // ngày của usedRef, để biết đã qua nửa đêm chưa
 
-  useEffect(() => {
-    readTrialUsed().then(n => {
+  const reload = useCallback(() => {
+    return readTrialUsed().then(n => {
       usedRef.current = n;
+      dayRef.current = todayKey();
       setTrialUsed(n);
       setTrialLoaded(true);
     });
   }, []);
 
-  // Trừ 1 lượt dùng thử. Trả về số lượt còn lại sau khi trừ.
+  // Đọc khi mở app + mỗi lần quay lại app (app để nền qua đêm vẫn được cấp
+  // lượt của ngày mới).
+  useEffect(() => {
+    reload();
+    const sub = AppState.addEventListener('change', st => {
+      if (st === 'active' && dayRef.current !== todayKey()) reload();
+    });
+    return () => sub.remove();
+  }, [reload]);
+
+  // Trừ 1 lượt. Trả về số lượt còn lại hôm nay sau khi trừ.
   const consumeTrial = useCallback(async () => {
+    if (dayRef.current !== todayKey()) {
+      // Qua ngày mới khi app vẫn mở -> bắt đầu đếm lại từ 0.
+      usedRef.current = 0;
+      dayRef.current = todayKey();
+    }
     const next = Math.min(TRIAL_TOTAL, usedRef.current + 1);
     if (next !== usedRef.current) {
       usedRef.current = next;

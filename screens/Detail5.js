@@ -18,6 +18,7 @@ import {
   InteractionManager,
 } from 'react-native';
 import React, { useState, useEffect, useRef } from 'react';
+import { API_BASE } from '../utils/apiConfig';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import Toast from 'react-native-toast-message';
@@ -670,7 +671,7 @@ export function Detail5() {
   async function callOneLaw() {
     // dùng để khi qua screen related Law khác khi quay về vẫn còn
     let info = await fetch(
-      `https://us-central1-project2-197c0.cloudfunctions.net/callOneLaw`,
+      `${API_BASE}/callOneLaw`,
       {
         method: 'POST',
         headers: {

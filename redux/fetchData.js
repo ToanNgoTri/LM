@@ -3,6 +3,7 @@ import { combineReducers } from 'redux';
 // import {call,put,takeEvery} from 'redux-saga'
 // import dataOrg from '../data/data.json';       ////////////////////////////////////////////// xài tạm
 import { call, put, takeEvery, take, takeLatest } from 'redux-saga/effects';
+import { API_BASE } from '../utils/apiConfig';
 // import { Dirs, FileSystem } from 'react-native-file-access';
 
 export const read = createSlice({
@@ -155,7 +156,7 @@ export const searchLawDescription = createSlice({
 export function* mySaga(action){  // ← Thay state
   try{
     yield put(loader())
-    let info = yield fetch(`https://us-central1-project2-197c0.cloudfunctions.net/callOneLaw`,{
+    let info = yield fetch(`${API_BASE}/callOneLaw`,{
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -171,7 +172,7 @@ export function* mySaga(action){  // ← Thay state
 export function* mySaga1(action){  // ← Thay state
   try{
     yield put(loader1())
-    let info = yield fetch(`https://us-central1-project2-197c0.cloudfunctions.net/searchContent`,{
+    let info = yield fetch(`${API_BASE}/searchContent`,{
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -195,7 +196,7 @@ export function* mySaga1(action){  // ← Thay state
 export function* mySaga3(action){  // ← Thay state
   try{
     yield put(loader3())
-    let info = yield fetch(`https://us-central1-project2-197c0.cloudfunctions.net/getlastedlaws`,{
+    let info = yield fetch(`${API_BASE}/getlastedlaws`,{
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -212,7 +213,7 @@ export function* mySaga3(action){  // ← Thay state
 export function* mySaga4(action){  // ← Thay state
   try{
     yield put(loader4())
-    let info = yield fetch(`https://us-central1-project2-197c0.cloudfunctions.net/countAllLaw`,{
+    let info = yield fetch(`${API_BASE}/countAllLaw`,{
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -227,7 +228,7 @@ export function* mySaga4(action){  // ← Thay state
 export function* mySaga5(action){  // ← Thay state
   try{
     yield put(loader5())
-    let info = yield fetch(`https://us-central1-project2-197c0.cloudfunctions.net/searchLawDescription`,{
+    let info = yield fetch(`${API_BASE}/searchLawDescription`,{
       method: 'POST',
       headers: {
         Accept: 'application/json',

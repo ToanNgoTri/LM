@@ -17,8 +17,9 @@ import {
   writeUserJson,
 } from '../storage/userFiles';
 import { indexTables } from './lawTables';
+import { API_BASE } from './apiConfig';
 
-const CF_BASE = 'https://us-central1-project2-197c0.cloudfunctions.net';
+const CF_BASE = API_BASE;
 
 // Home nghe sự kiện này để đọc lại order.txt.
 export const DOWNLOADED_CHANGED = 'downloadedLawsChanged';

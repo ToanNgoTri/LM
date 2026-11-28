@@ -28,9 +28,10 @@ import { useTabBarHeight } from '../hooks/useTabBarHeight';
 import { AGENCIES, parseDateInput, formatDateInput } from './filterUtils';
 import { setFilterUI } from '../redux/fetchData';
 import { Text, TextInput, useTheme, useThemedStyles } from '../theme';
+import { API_BASE } from '../utils/apiConfig';
 
 // ── Gợi ý (suggest) theo lawDescription, dữ liệu cache ở client ───────────
-const CF_BASE = 'https://us-central1-project2-197c0.cloudfunctions.net';
+const CF_BASE = API_BASE;
 const SUGGEST_FILE = Dirs.CacheDir + '/suggestIndex.json'; // { count, items:[{i,d}] }
 const SUGGEST_LIMIT = 8; // số dòng gợi ý tối đa
 const SUGGEST_MIN_CHARS = 2; // gõ tối thiểu 2 ký tự mới gợi ý

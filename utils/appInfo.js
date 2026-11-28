@@ -1,5 +1,6 @@
 // ── Thông tin app dùng chung: link Store, quản lý đăng ký, so sánh version ──
 import { Linking, Platform } from 'react-native';
+import { API_BASE } from './apiConfig';
 
 export const STORE_URL =
   Platform.OS == 'ios'
@@ -35,8 +36,7 @@ export function compareVersion(a, b) {
 // Cấu hình cập nhật do ADMIN đặt (Mongo LawMachine.AppConfig, _id='update',
 // sửa qua lawRNTool ▸ AppConfig). App KHÔNG còn đọc version mới nhất từ Store
 // và KHÔNG gửi version lên Mongo nữa — chỉ nhắc khi cũ hơn bản admin khuyến nghị.
-const APP_CONFIG_URL =
-  'https://us-central1-project2-197c0.cloudfunctions.net/appConfig';
+const APP_CONFIG_URL = `${API_BASE}/appConfig`;
 
 // Trả { recommendedVersion, forceUpdate, shouldUpdate, message } theo nền tảng.
 // recommendedVersion = '' khi admin chưa đặt -> nơi gọi KHÔNG được nhắc/chặn.

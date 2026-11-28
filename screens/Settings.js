@@ -247,7 +247,7 @@ export function Settings() {
                 {isPremium
                   ? 'Đang hoạt động'
                   : trialLoaded
-                  ? `Còn ${trialRemaining}/${trialTotal} lượt dùng thử AI Premium`
+                  ? `Còn ${trialRemaining}/${trialTotal} lượt AI Premium hôm nay`
                   : ' '}
               </Text>
             </View>
