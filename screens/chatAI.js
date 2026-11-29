@@ -216,22 +216,66 @@ const TypingIndicator = memo(() => {
 
 // Số văn bản / "Điều N" trong câu trả lời AI -> link mở văn bản (Detail5),
 // link Điều thì cuộn tới đúng Điều đó.
-const AnswerText = memo(({ text, sources, onOpenLaw }) => {
-  const styles = useThemedStyles(makeStyles);
-  const parts = splitLawLinks(text, sources);
-  return parts.map((p, i) =>
-    p.lawId ? (
-      <Text
-        key={i}
-        style={styles.lawLink}
-        onPress={() => onOpenLaw?.(p.lawId, p.article)}
-        suppressHighlighting={false}
-      >
-        {p.text}
+//
+// Vẽ THEO TỪNG DÒNG, mỗi dòng một <Text> có memo. Trước đây cả câu trả lời là
+// một <Text> lồng nhiều link: mỗi lần thêm vài chữ, Android phải layout lại
+// TOÀN BỘ đoạn văn -> câu càng dài mỗi lần vẽ càng lâu, trong khi mỗi lần vẽ chỉ
+// thêm tối đa MAX_CHARS_PER_FLUSH chữ -> đầu câu chạy nhanh, cuối câu nhích từng
+// tí. Giờ lúc đang gõ chỉ dòng cuối đổi nên chỉ dòng cuối vẽ lại.
+// splitLawLinks vẫn chạy trên CẢ câu (nó cần ngữ cảnh: "Điều N" gán theo số văn
+// bản đứng trước), chỉ việc vẽ mới chia dòng.
+const splitPartsIntoLines = parts => {
+  const lines = [[]];
+  for (const p of parts) {
+    const segs = p.text.split('\n');
+    segs.forEach((seg, k) => {
+      if (k > 0) lines.push([]);
+      if (seg) lines[lines.length - 1].push({ ...p, text: seg });
+    });
+  }
+  return lines.map(line => ({
+    parts: line,
+    // Chữ ký nội dung để memo so sánh: dòng không đổi thì không vẽ lại.
+    sig: line.map(p => `${p.text}\u0001${p.lawId || ''}\u0001${p.article || ''}`).join('\u0002'),
+  }));
+};
+
+const AnswerLine = memo(
+  ({ parts, onOpenLaw }) => {
+    const styles = useThemedStyles(makeStyles);
+    return (
+      <Text style={[styles.bubbleText, styles.bubbleTextAssistant]}>
+        {parts.length
+          ? parts.map((p, i) =>
+              p.lawId ? (
+                <Text
+                  key={i}
+                  style={styles.lawLink}
+                  onPress={() => onOpenLaw?.(p.lawId, p.article)}
+                  suppressHighlighting={false}
+                >
+                  {p.text}
+                </Text>
+              ) : (
+                p.text
+              ),
+            )
+          : ' ' /* dòng trống giữa hai đoạn: giữ đúng chiều cao một dòng */}
       </Text>
-    ) : (
-      p.text
-    ),
+    );
+  },
+  (a, b) => a.sig === b.sig && a.onOpenLaw === b.onOpenLaw,
+);
+
+const AnswerText = memo(({ text, sources, onOpenLaw }) => {
+  if (!text) return null; // như bản cũ: chưa có chữ thì không chiếm dòng nào
+  const lines = splitPartsIntoLines(splitLawLinks(text, sources));
+  return (
+    <View>
+      {lines.map((l, i) => (
+        <AnswerLine key={i} parts={l.parts} sig={l.sig} onOpenLaw={onOpenLaw} />
+      ))}
+    </View>
   );
 });
 
@@ -275,22 +319,19 @@ const MessageBubble = memo(({ item, onCopy, onOpenLaw }) => {
           isUser ? styles.bubbleUser : styles.bubbleAssistant,
         ]}
       >
-        <Text
-          style={[
-            styles.bubbleText,
-            isUser ? styles.bubbleTextUser : styles.bubbleTextAssistant,
-          ]}
-        >
-          {isUser ? (
-            item.text
-          ) : (
-            <AnswerText
-              text={item.text}
-              sources={item.sources}
-              onOpenLaw={onOpenLaw}
-            />
-          )}
-        </Text>
+        {isUser ? (
+          <Text style={[styles.bubbleText, styles.bubbleTextUser]}>
+            {item.text}
+          </Text>
+        ) : (
+          // AnswerText tự bọc từng dòng trong <Text> (xem chú thích ở AnswerText),
+          // nên KHÔNG lồng nó trong một <Text> chung nữa.
+          <AnswerText
+            text={item.text}
+            sources={item.sources}
+            onOpenLaw={onOpenLaw}
+          />
+        )}
         <View style={styles.bubbleFooter}>
           <Text
             style={[
