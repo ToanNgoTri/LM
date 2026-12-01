@@ -6,8 +6,9 @@ import openrouterAPIKey from './openrouterAPIKey.json' with { type: "json" } ;
 import embedWorkerKey from './embedWorkerKey.json' with { type: "json" } ;
 
 const EMBED_WORKER_URL = 'https://law-embed.lawmachine.workers.dev/api/embed';
-// LLM qua Workers AI (cùng Worker, cùng x-key). Worker chỉ cho LLM dùng tới ~5.000 neuron/ngày để
-// chừa phần còn lại cho embedding; vượt mức trả 429 -> askLawAI tự chuyển sang OpenRouter.
+// LLM qua Workers AI (cùng Worker, cùng x-key). Worker cho LLM dùng tới 9.000 neuron/ngày, embedding
+// 1.000. LLM vượt mức trả 429 -> askLawAI tự chuyển sang OpenRouter. Embed vượt mức trả 429
+// "embed_quota" -> askLawAI DỪNG, không chuyển OpenRouter.
 const WORKER_CHAT_URL = 'https://law-embed.lawmachine.workers.dev/v1/chat/completions';
 
 // URI đọc từ functions/.env (gitignored, Firebase tự nạp khi deploy).
@@ -454,8 +455,9 @@ export const askLawAI = onRequest(
       'google/gemma-4-26b-a4b-it:free',
       // 'qwen/qwen3.8-27b:free',
     ];
-    // Free: Worker gemma -> OpenRouter gemma :free.
-    const FREE_MODELS = [WORKER_FREE_MODEL, ...OPENROUTER_FREE_MODELS];
+    // Free (đã hết 3 lượt dùng thử): CHỈ OpenRouter :free, không dùng Workers AI, để dành neuron
+    // Workers AI cho 3 lượt dùng thử + người trả phí (người dùng chốt 2026-12-01).
+    const FREE_MODELS = [...OPENROUTER_FREE_MODELS];
 
     // Model trả phí trên OpenRouter. gemma-4-26b bản TRẢ PHÍ (không ':free', ~20đ/câu) là chốt
     // chặn: Premium + 3 lượt dùng thử (app gửi plan 'premium') KHÔNG được rơi xuống ':free'
@@ -520,6 +522,7 @@ export const askLawAI = onRequest(
       };
 
       let queryVectors = null;
+      let embedQuota = false;
       try {
         queryVectors = await embedVia(
           'Worker',
@@ -536,8 +539,11 @@ export const askLawAI = onRequest(
           d => d?.embeddings,
         );
       } catch (e) {
-        console.error('Embed Worker lỗi, chuyển sang OpenRouter:', e?.message);
-        try {
+        // Worker hết hạn mức embed trong ngày -> dừng luôn, KHÔNG chuyển OpenRouter.
+        embedQuota = /embed_quota/.test(e?.message || '');
+        if (embedQuota) console.error('Embed Worker hết hạn mức ngày, dừng:', e?.message);
+        else console.error('Embed Worker lỗi, chuyển sang OpenRouter:', e?.message);
+        if (!embedQuota) try {
           queryVectors = await embedVia(
             'OpenRouter',
             'https://openrouter.ai/api/v1/embeddings',
@@ -567,8 +573,9 @@ export const askLawAI = onRequest(
         // Không embed được thì không thể tra cứu -> báo bằng lời người dùng hiểu
         // được, kèm code để app tự chọn câu chữ phù hợp.
         const payload = {
-          error:
-            'Hệ thống tra cứu tạm thời gián đoạn, vui lòng thử lại sau ít phút.',
+          error: embedQuota
+            ? 'Hệ thống tra cứu đã hết lượt trong hôm nay, vui lòng thử lại sau 7 giờ sáng mai.'
+            : 'Hệ thống tra cứu tạm thời gián đoạn, vui lòng thử lại sau ít phút.',
           code: 'SERVICE_UNAVAILABLE',
           upgrade: false,
         };
