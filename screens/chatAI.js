@@ -522,6 +522,7 @@ export const AIChatScreen = () => {
   // Chỉ rung khi màn hình Chat AI đang được focus (không rung khi user đã
   // chuyển sang tab/màn khác trong lúc AI vẫn đang stream). Dùng ref để
   // scheduleNextChar (useCallback deps rỗng) luôn đọc được giá trị mới nhất.
+  const micRef = useRef(null);
   const isFocused = useIsFocused();
   const isFocusedRef = useRef(isFocused);
   useEffect(() => {
@@ -1160,6 +1161,9 @@ try {
     if (!text || isStreaming) return;
 
     Keyboard.dismiss();
+    // Đang đọc chính tả mà bấm gửi -> tắt micro TRƯỚC khi xoá ô, kẻo phần
+    // nhận dạng còn trong hàng đợi lại đổ chữ vào ô nhập trống.
+    micRef.current?.stop();
     setInputText('');
 
     // Bỏ lời chào + các bubble thông báo (lỗi, hết lượt dùng thử) khỏi history
@@ -1495,6 +1499,7 @@ try {
           {/* Ghi âm câu hỏi: đặt ở đầu bên trái thanh nhập, đối diện nút gửi.
               Tự ẩn nếu máy/bản build không có bộ nhận dạng giọng nói. */}
           <MicButton
+            ref={micRef}
             value={inputText}
             onChangeText={setInputText}
             active={isFocused}

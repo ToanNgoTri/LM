@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -41,15 +48,18 @@ function appendPlain(existing, spoken) {
  * Máy không có module native (bản build cũ) hoặc không có bộ nhận dạng thì nút
  * tự ẩn — màn hình không cần biết.
  */
-export default function MicButton({
-  value,
-  onChangeText,
-  disabled,
-  // Màn hình còn đang được xem hay không. Chuyển tab mà quên bấm dừng thì
-  // micro vẫn nghe ngầm -> phải tự huỷ phiên.
-  active = true,
-  size = 36,
-}) {
+const MicButton = forwardRef(function MicButton(
+  {
+    value,
+    onChangeText,
+    disabled,
+    // Màn hình còn đang được xem hay không. Chuyển tab mà quên bấm dừng thì
+    // micro vẫn nghe ngầm -> phải tự huỷ phiên.
+    active = true,
+    size = 36,
+  },
+  ref,
+) {
   const { colors, isDark } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const [available, setAvailable] = useState(false);
@@ -166,6 +176,19 @@ export default function MicButton({
     return cancel();
   }, [clearPartialTimer, level]);
 
+  // Màn hình gọi micRef.current.stop() khi bấm gửi: câu hỏi đã đi rồi thì
+  // micro phải tắt, không thì chữ còn nói dở lại chảy vào ô nhập vừa xoá.
+  useImperativeHandle(
+    ref,
+    () => ({
+      stop: () => {
+        if (!owning.current) return Promise.resolve();
+        return stopNow().catch(() => {});
+      },
+    }),
+    [stopNow],
+  );
+
   // Đổi tab / rời màn hình trong lúc đang nghe -> tắt micro luôn.
   useEffect(() => {
     if (active || !owning.current) return;
@@ -259,7 +282,9 @@ export default function MicButton({
       )}
     </TouchableOpacity>
   );
-}
+});
+
+export default MicButton;
 
 // Nút nằm trong thanh nhập của Chat AI: bản tối giữ nền card cũ, bản sáng
 // dùng nền tím nhạt cho hợp tông Chat AI.

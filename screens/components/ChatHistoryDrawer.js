@@ -251,9 +251,6 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
             ) : (
               <Text style={styles.planFree} numberOfLines={1}>
                 Bản Free
-                {trialRemaining > 0
-                  ? ` · còn ${trialRemaining}/${trialTotal} lượt Premium hôm nay`
-                  : ''}
               </Text>
             )}
           </View>
@@ -276,6 +273,43 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
             </View>
           ) : null
         ) : (
+          <>
+          {/* Lượt Premium dùng thử: ô riêng, không nhét chung dòng "Bản Free"
+              (drawer hẹp, chữ bị cắt mất phần số lượt). */}
+          {trialTotal > 0 ? (
+            <View style={styles.trialCard}>
+              <View style={styles.trialHead}>
+                <Ionicons
+                  name="diamond-outline"
+                  size={13}
+                  color={isDark ? '#FFD479' : '#B7791F'}
+                />
+                <Text style={styles.trialLabel} numberOfLines={1}>
+                  Lượt Premium hôm nay
+                </Text>
+                <Text style={styles.trialCount}>
+                  {Math.max(0, trialRemaining || 0)}
+                  <Text style={styles.trialTotal}>/{trialTotal}</Text>
+                </Text>
+              </View>
+              <View style={styles.trialDots}>
+                {Array.from({ length: trialTotal }, (_, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      styles.trialDot,
+                      i < (trialRemaining || 0) && styles.trialDotOn,
+                    ]}
+                  />
+                ))}
+              </View>
+              {!(trialRemaining > 0) ? (
+                <Text style={styles.trialHint}>
+                  Đã hết, ngày mai có thêm lượt mới
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
           <TouchableOpacity
             style={styles.upgradeBtn}
             activeOpacity={0.85}
@@ -284,6 +318,7 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
             <Ionicons name="sparkles" size={14} color={colors.onAccent} />
             <Text style={styles.upgradeText}>Nâng cấp Premium</Text>
           </TouchableOpacity>
+          </>
         )}
 
         <TouchableOpacity
@@ -400,6 +435,35 @@ const makeStyles = (c, isDark) => ({
   },
   expiryText: { color: isDark ? '#A0A0C0' : c.textMuted, fontSize: 13 },
   expiryDate: { color: c.text, fontWeight: '700' },
+  trialCard: {
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: isDark ? c.card : c.bgAlt,
+    gap: 8,
+  },
+  trialHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  trialLabel: {
+    flex: 1,
+    color: isDark ? '#A0A0C0' : c.textMuted,
+    fontSize: 13,
+  },
+  trialCount: { color: c.text, fontSize: 15, fontWeight: '700' },
+  trialTotal: {
+    color: isDark ? '#A0A0C0' : c.textMuted,
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  trialDots: { flexDirection: 'row', gap: 6 },
+  trialDot: {
+    flex: 1,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: isDark ? '#2E2E4A' : c.border,
+  },
+  trialDotOn: { backgroundColor: isDark ? '#FFD479' : '#D69E2E' },
+  trialHint: { color: isDark ? '#A0A0C0' : c.textMuted, fontSize: 12 },
   upgradeBtn: {
     marginTop: 10,
     flexDirection: 'row',
