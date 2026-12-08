@@ -126,6 +126,7 @@ export function Settings() {
     autoRenew,
     trialRemaining,
     trialTotal,
+    trialMode,
     trialLoaded,
     loading,
     ready,
@@ -247,7 +248,11 @@ export function Settings() {
                 {isPremium
                   ? 'Đang hoạt động'
                   : trialLoaded
-                  ? `Còn ${trialRemaining}/${trialTotal} lượt AI Premium hôm nay`
+                  ? trialTotal > 0
+                    ? `Còn ${trialRemaining}/${trialTotal} lượt AI Premium${
+                        trialMode === 'install' ? ' miễn phí' : ' hôm nay'
+                      }`
+                    : 'AI dùng model miễn phí'
                   : ' '}
               </Text>
             </View>

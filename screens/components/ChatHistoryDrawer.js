@@ -53,6 +53,7 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
   expiryDate,
   trialRemaining,
   trialTotal,
+  trialMode,
   onUpgrade,
   onClosed,
   history,
@@ -285,13 +286,17 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
                   color={isDark ? '#FFD479' : '#B7791F'}
                 />
                 <Text style={styles.trialLabel} numberOfLines={1}>
-                  Lượt Premium hôm nay
+                  {trialMode === 'install'
+                    ? 'Lượt Premium miễn phí'
+                    : 'Lượt Premium hôm nay'}
                 </Text>
                 <Text style={styles.trialCount}>
                   {Math.max(0, trialRemaining || 0)}
                   <Text style={styles.trialTotal}>/{trialTotal}</Text>
                 </Text>
               </View>
+              {/* Admin đặt nhiều lượt (vd 50) thì bỏ chấm, chỉ hiện số. */}
+              {trialTotal <= 10 ? (
               <View style={styles.trialDots}>
                 {Array.from({ length: trialTotal }, (_, i) => (
                   <View
@@ -303,9 +308,12 @@ export const ChatHistoryDrawer = memo(function ChatHistoryDrawer({
                   />
                 ))}
               </View>
+              ) : null}
               {!(trialRemaining > 0) ? (
                 <Text style={styles.trialHint}>
-                  Đã hết, ngày mai có thêm lượt mới
+                  {trialMode === 'install'
+                    ? 'Đã dùng hết lượt miễn phí'
+                    : 'Đã hết, ngày mai có thêm lượt mới'}
                 </Text>
               ) : null}
             </View>

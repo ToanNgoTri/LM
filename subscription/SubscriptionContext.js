@@ -13,6 +13,7 @@ import {
   PLANS,
   planLabelFromId,
 } from './products';
+import { API_BASE } from '../utils/apiConfig';
 
 // Nạp react-native-iap một cách an toàn: nếu native module chưa được build
 // (ví dụ đang chạy bản dev chưa link), require sẽ ném lỗi. Khi đó app vẫn chạy
@@ -47,11 +48,19 @@ async function writeCache(data) {
   } catch (_) {}
 }
 
-// ── Lượt Premium miễn phí: mỗi NGÀY được TRIAL_TOTAL lượt hỏi chất lượng cao ──
-// Đếm lượt lưu trong DocumentDir kèm ngày (giờ máy). Sang ngày mới thì số lượt
-// đã dùng về 0 -> lại có đủ TRIAL_TOTAL lượt.
-export const TRIAL_TOTAL = 3;
+// ── Lượt Premium miễn phí — admin đặt từ server ─────────────────────────────
+// Cấu hình: Mongo LawMachine.AppConfig, doc _id = 'aiQuota' (sửa qua lawRNTool ▸
+// AppConfig), app đọc qua /appConfig -> aiQuota: { mode, total }:
+//   mode 'daily'   : mỗi NGÀY được `total` lượt (giờ máy, sang ngày mới đếm lại)
+//   mode 'install' : chỉ `total` lượt ĐẦU TIÊN sau khi cài app, không bao giờ hồi
+//   total 0        : không có lượt Premium miễn phí nào
+// Không đọc được server -> dùng cấu hình lần trước (file), chưa có thì mặc định.
+// Lượt đã dùng lưu trong DocumentDir: { day, used (của ngày `day`), lifetime }.
+// `lifetime` đếm trọn đời (gỡ app = mất file = cấp lại, đúng nghĩa "sau khi tải").
+export const DEFAULT_TRIAL_TOTAL = 3;
+const DEFAULT_QUOTA = { mode: 'daily', total: DEFAULT_TRIAL_TOTAL };
 const TRIAL_FILE = Dirs.DocumentDir + '/premium-trial.json';
+const QUOTA_FILE = Dirs.DocumentDir + '/ai-quota.json';
 
 // Ngày theo giờ máy dạng YYYY-MM-DD (không dùng UTC: VN lệch 7 giờ).
 function todayKey() {
@@ -60,76 +69,125 @@ function todayKey() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-async function readTrialUsed() {
-  try {
-    if (await FileSystem.exists(TRIAL_FILE)) {
-      const d = JSON.parse(await FileSystem.readFile(TRIAL_FILE, 'utf8'));
-      // File bản cũ (đếm trọn đời) không có `day` -> coi như ngày khác, reset.
-      if (d?.day !== todayKey()) return 0;
-      const n = Number(d?.used);
-      if (Number.isFinite(n) && n > 0) return Math.min(n, TRIAL_TOTAL);
-    }
-  } catch (_) {}
-  return 0;
+function normalizeQuota(q) {
+  if (!q || typeof q !== 'object') return null;
+  const total = Math.floor(Number(q.total));
+  if (!Number.isFinite(total) || total < 0) return null;
+  return { mode: q.mode === 'install' ? 'install' : 'daily', total };
 }
 
-async function writeTrialUsed(used) {
+async function readJSON(file) {
   try {
-    await FileSystem.writeFile(
-      TRIAL_FILE,
-      JSON.stringify({ used, day: todayKey() }),
-      'utf8',
-    );
+    if (await FileSystem.exists(file)) {
+      return JSON.parse(await FileSystem.readFile(file, 'utf8'));
+    }
   } catch (_) {}
+  return null;
+}
+
+async function writeJSON(file, data) {
+  try {
+    await FileSystem.writeFile(file, JSON.stringify(data), 'utf8');
+  } catch (_) {}
+}
+
+// Hỏi server cấu hình lượt; lỗi/thiếu field -> null (giữ cấu hình đang có).
+async function fetchQuota() {
+  try {
+    const r = await fetch(`${API_BASE}/appConfig`, {
+      headers: { Accept: 'application/json' },
+    });
+    const cfg = await r.json();
+    return normalizeQuota(cfg?.aiQuota);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function readCounter() {
+  const d = await readJSON(TRIAL_FILE);
+  const num = v => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  const used = num(d?.used);
+  return {
+    day: typeof d?.day === 'string' ? d.day : null,
+    used,
+    // File bản cũ chưa có lifetime -> lấy tạm số lượt đã dùng của ngày đó.
+    lifetime: d?.lifetime != null ? num(d.lifetime) : used,
+  };
+}
+
+// Số lượt đã dùng tính theo chế độ hiện tại.
+function usedFor(counter, mode) {
+  if (mode === 'install') return counter.lifetime;
+  return counter.day === todayKey() ? counter.used : 0;
 }
 
 function usePremiumTrial() {
+  const [quota, setQuota] = useState(DEFAULT_QUOTA);
   // Khởi tạo = ĐÃ DÙNG HẾT: trước khi đọc xong file thì không cấp lượt premium,
   // tránh trường hợp user bấm gửi ngay lúc mở app và được dùng lố.
-  const [trialUsed, setTrialUsed] = useState(TRIAL_TOTAL);
+  const [trialUsed, setTrialUsed] = useState(Number.MAX_SAFE_INTEGER);
   const [trialLoaded, setTrialLoaded] = useState(false);
-  const usedRef = useRef(TRIAL_TOTAL);
-  const dayRef = useRef(null); // ngày của usedRef, để biết đã qua nửa đêm chưa
+  const quotaRef = useRef(DEFAULT_QUOTA);
+  const counterRef = useRef({ day: null, used: 0, lifetime: 0 });
 
-  const reload = useCallback(() => {
-    return readTrialUsed().then(n => {
-      usedRef.current = n;
-      dayRef.current = todayKey();
-      setTrialUsed(n);
-      setTrialLoaded(true);
-    });
+  const applyQuota = useCallback(q => {
+    quotaRef.current = q;
+    setQuota(q);
+    setTrialUsed(usedFor(counterRef.current, q.mode));
   }, []);
 
-  // Đọc khi mở app + mỗi lần quay lại app (app để nền qua đêm vẫn được cấp
-  // lượt của ngày mới).
+  const reload = useCallback(async () => {
+    const [counter, cachedQuota] = await Promise.all([
+      readCounter(),
+      readJSON(QUOTA_FILE),
+    ]);
+    counterRef.current = counter;
+    applyQuota(normalizeQuota(cachedQuota) || quotaRef.current);
+    setTrialLoaded(true);
+    // Cấu hình mới nhất từ server (không chặn: đã có bản cache để dùng ngay).
+    const fresh = await fetchQuota();
+    if (fresh) {
+      applyQuota(fresh);
+      writeJSON(QUOTA_FILE, fresh);
+    }
+  }, [applyQuota]);
+
+  // Đọc khi mở app + mỗi lần quay lại app (lấy cấu hình mới của admin, và app
+  // để nền qua đêm vẫn được cấp lượt của ngày mới).
   useEffect(() => {
     reload();
     const sub = AppState.addEventListener('change', st => {
-      if (st === 'active' && dayRef.current !== todayKey()) reload();
+      if (st === 'active') reload();
     });
     return () => sub.remove();
   }, [reload]);
 
-  // Trừ 1 lượt. Trả về số lượt còn lại hôm nay sau khi trừ.
+  // Trừ 1 lượt. Trả về số lượt còn lại sau khi trừ.
   const consumeTrial = useCallback(async () => {
-    if (dayRef.current !== todayKey()) {
-      // Qua ngày mới khi app vẫn mở -> bắt đầu đếm lại từ 0.
-      usedRef.current = 0;
-      dayRef.current = todayKey();
-    }
-    const next = Math.min(TRIAL_TOTAL, usedRef.current + 1);
-    if (next !== usedRef.current) {
-      usedRef.current = next;
-      setTrialUsed(next);
-      await writeTrialUsed(next);
-    }
-    return TRIAL_TOTAL - next;
+    const today = todayKey();
+    const c = counterRef.current;
+    const next = {
+      day: today,
+      used: (c.day === today ? c.used : 0) + 1,
+      lifetime: c.lifetime + 1,
+    };
+    counterRef.current = next;
+    const { mode, total } = quotaRef.current;
+    const used = usedFor(next, mode);
+    setTrialUsed(used);
+    await writeJSON(TRIAL_FILE, next);
+    return Math.max(0, total - used);
   }, []);
 
   return {
-    trialTotal: TRIAL_TOTAL,
-    trialUsed,
-    trialRemaining: Math.max(0, TRIAL_TOTAL - trialUsed),
+    trialMode: quota.mode,
+    trialTotal: quota.total,
+    trialUsed: Math.min(trialUsed, quota.total),
+    trialRemaining: Math.max(0, quota.total - trialUsed),
     trialLoaded,
     consumeTrial,
   };
@@ -148,8 +206,9 @@ const DEFAULT_VALUE = {
   purchasing: false,
   plans: PLANS.map(p => ({ ...p, displayPrice: p.priceFallback })),
   // Dùng thử
-  trialTotal: TRIAL_TOTAL,
-  trialUsed: TRIAL_TOTAL,
+  trialMode: 'daily',
+  trialTotal: DEFAULT_TRIAL_TOTAL,
+  trialUsed: DEFAULT_TRIAL_TOTAL,
   trialRemaining: 0,
   trialLoaded: false,
   consumeTrial: async () => 0,

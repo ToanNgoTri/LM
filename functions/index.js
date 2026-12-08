@@ -1030,10 +1030,24 @@ export const getLawAIAnswer = onRequest(async (req, res) => {
 // Mọi field do admin sửa (lawRNTool ▸ AppConfig); app chỉ ĐỌC, không ghi lên nữa.
 // App chỉ nhắc/chặn khi version của nó < recommendedVersion* của nền tảng đó;
 // để trống = không nhắc. Thiếu doc -> trả mặc định "không làm gì".
+//
+// Doc _id = 'aiQuota' (lượt AI Premium miễn phí, trả ra ở field aiQuota):
+//   { _id: 'aiQuota', mode: 'daily' | 'install', total: 3 }
+//   daily = mỗi ngày `total` lượt; install = chỉ `total` lượt đầu sau khi cài; total 0 = tắt.
+// Thiếu doc/sai kiểu -> null: app giữ cấu hình đã lưu (mặc định 3 lượt/ngày).
+function toAiQuota(d) {
+  const total = Math.floor(Number(d?.total));
+  if (!d || !Number.isFinite(total) || total < 0) return null;
+  return { mode: d.mode === 'install' ? 'install' : 'daily', total };
+}
+
 export const appConfig = onRequest(async (req, res) => {
   try {
     const col = client.db('LawMachine').collection('AppConfig');
-    const doc = await col.findOne({ _id: 'update' });
+    const [doc, quotaDoc] = await Promise.all([
+      col.findOne({ _id: 'update' }),
+      col.findOne({ _id: 'aiQuota' }),
+    ]);
     const androidVer = String(doc?.recommendedVersionAndroid ?? '').trim();
     const iosVer = String(doc?.recommendedVersioniOS ?? '').trim();
     res.json({
@@ -1045,6 +1059,7 @@ export const appConfig = onRequest(async (req, res) => {
       latestVersionAndroid: androidVer,
       latestVersioniOS: iosVer,
       message: doc?.message ?? '',
+      aiQuota: toAiQuota(quotaDoc),
     });
   } catch (e) {
     console.error('appConfig error:', e);
@@ -1057,6 +1072,7 @@ export const appConfig = onRequest(async (req, res) => {
       latestVersionAndroid: '',
       latestVersioniOS: '',
       message: '',
+      aiQuota: null,
     });
   }
 });

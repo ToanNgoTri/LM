@@ -133,6 +133,17 @@ const buildServerErrorText = ({ error, code }, { isPremium, usingTrial }) => {
   return `Có lỗi xảy ra: ${raw}`;
 };
 
+// Câu trả lời có thật sự trả lời không. Server/model báo 'không tìm thấy' (không
+// có Điều luật khớp, hoặc model thấy CONTEXT không đủ) -> KHÔNG tính lượt dùng thử.
+// Câu chữ khớp server: askLawAI 'Không tìm thấy dữ liệu.' và prompt
+// 'Không tìm thấy thông tin phù hợp.' (model đôi khi viết dài thêm chút).
+const NO_ANSWER_RE = /^s*không tìm thấy (dữ liệu|thông tin)/i;
+const isRealAnswer = text => {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  return !(NO_ANSWER_RE.test(t) && t.length < 200);
+};
+
 // Lời chào mở đầu. Dùng hàm (không dùng const cố định) để khi bấm "làm mới"
 // khung chat thì timestamp cũng là thời điểm hiện tại. Giữ id '0' vì handleSend
 // loại message này ra khỏi history gửi lên server.
@@ -375,6 +386,7 @@ export const AIChatScreen = () => {
     canUsePremium,
     trialRemaining,
     trialTotal,
+    trialMode,
     consumeTrial,
   } = useSubscription();
   const [paywallVisible, setPaywallVisible] = useState(false);
@@ -394,6 +406,8 @@ export const AIChatScreen = () => {
     canUsePremiumRef.current = canUsePremium;
     usingTrialRef.current = !isPremium && trialRemaining > 0;
   }, [canUsePremium, isPremium, trialRemaining]);
+  const trialModeRef = useRef(trialMode);
+  trialModeRef.current = trialMode;
   const consumeTrialRef = useRef(consumeTrial);
   useEffect(() => {
     consumeTrialRef.current = consumeTrial;
@@ -777,8 +791,10 @@ const scheduleNextChar = useCallback(() => {
       );
     };
 
-    // Lượt dùng thử chỉ bị trừ khi câu trả lời thật sự bắt đầu về (lỗi mạng /
-    // rate limit thì không mất lượt). Cờ này đảm bảo mỗi câu chỉ trừ 1 lần.
+    // Lượt dùng thử chỉ bị trừ khi câu trả lời về XONG và là câu trả lời thật
+    // (isRealAnswer): lỗi mạng / rate limit / model bận / đứt giữa chừng / 'không
+    // tìm thấy' đều không mất lượt. Cờ này đảm bảo mỗi câu chỉ trừ 1 lần.
+    let streamErrored = false; // server báo lỗi trong stream -> không tính lượt
     let trialEndedNotice = false; // true nếu lượt vừa trừ là lượt cuối
     const spendTrialOnce = (() => {
       let charged = false;
@@ -830,7 +846,10 @@ const scheduleNextChar = useCallback(() => {
         {
           id: `trial-${Date.now()}`,
           role: 'assistant',
-          text: 'Bạn đã dùng hết lượt Premium miễn phí hôm nay. Các câu hỏi tiếp theo sẽ dùng model miễn phí, ngày mai bạn lại có thêm lượt Premium. Nâng cấp bản có phí để dùng model chất lượng cao không giới hạn.',
+          text:
+            trialModeRef.current === 'install'
+              ? 'Bạn đã dùng hết lượt Premium miễn phí. Các câu hỏi tiếp theo sẽ dùng model miễn phí. Nâng cấp bản có phí để dùng model chất lượng cao không giới hạn.'
+              : 'Bạn đã dùng hết lượt Premium miễn phí hôm nay. Các câu hỏi tiếp theo sẽ dùng model miễn phí, ngày mai bạn lại có thêm lượt Premium. Nâng cấp bản có phí để dùng model chất lượng cao không giới hạn.',
           timestamp: new Date(),
         },
       ]);
@@ -877,10 +896,10 @@ const scheduleNextChar = useCallback(() => {
         }
         received = full;
         setIsTyping(false);
-        // Câu trả lời về thật (dù qua đường resume) -> vẫn tính lượt dùng thử.
-        spendTrialOnce().then(() => {
-          if (done) pushTrialEndedNoticeIfNeeded();
-        });
+        // Câu trả lời về XONG (dù qua đường resume) và có nội dung -> tính lượt.
+        if (done && isRealAnswer(full)) {
+          spendTrialOnce().then(pushTrialEndedNoticeIfNeeded);
+        }
         scrollToBottom();
       }
       if (done) stopStreamingState();
@@ -1063,6 +1082,7 @@ try {
 
   // Lỗi từ server (rate limit, timeout...) → hiển thị ra bubble
   if (json.error) {
+    streamErrored = true;
     stopStreamingState();
     if (charTimerRef.current) {
       clearTimeout(charTimerRef.current);
@@ -1096,7 +1116,6 @@ try {
   if (firstChunk) {
     setIsTyping(false);
     firstChunk = false;
-    spendTrialOnce();
     setMessages(prev => [
       ...prev,
       {
@@ -1122,7 +1141,14 @@ try {
             setTimeout(waitQueue, 50);
           } else {
             stopStreamingState();
-            pushTrialEndedNoticeIfNeeded();
+            // Stream kết thúc trọn vẹn: chỉ giờ mới tính lượt (xem isRealAnswer).
+            if (
+              !streamErrored &&
+              requestSeqRef.current === mySeq &&
+              isRealAnswer(received)
+            ) {
+              spendTrialOnce().then(pushTrialEndedNoticeIfNeeded);
+            }
           }
         };
         waitQueue();
@@ -1604,6 +1630,7 @@ try {
         expiryDate={expiryDate}
         trialRemaining={trialRemaining}
         trialTotal={trialTotal}
+        trialMode={trialMode}
         onUpgrade={() => {
           // Không mở Paywall ngay: trên iOS Modal của drawer còn đang đóng thì
           // Paywall không present được và màn hình bị đơ. Đợi onClosed.
