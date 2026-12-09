@@ -53,5 +53,21 @@ target 'lawMachine' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    # Mot so pod ben thu ba con khai ios 12.0 trong podspec; Xcode moi chi
+    # nhan 15.0 tro len nen Archive bao loi. Nang moi pod duoi muc toi thieu
+    # cua app len bang app (15.1).
+    min_ios = '15.1'
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |bc|
+        current = bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+        if current.nil? || Gem::Version.new(current) < Gem::Version.new(min_ios)
+          bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = min_ios
+        end
+      end
+    end
+    installer.pods_project.build_configurations.each do |bc|
+      bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = min_ios
+    end
   end
 end
