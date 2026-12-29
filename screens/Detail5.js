@@ -552,6 +552,32 @@ export function Detail5() {
   // Animated: trên Android (Fabric) giá trị Animated JS không được vẽ/bị mất
   // khi render lại -> thanh tìm kiếm nằm dưới bàn phím.
   const [keyboardInset, setKeyboardInset] = useState(0);
+  const screenRef = useRef(null); // khung màn hình, mốc để đo phần bị che
+  const keyboardTopRef = useRef(null); // đỉnh bàn phím (null = đang đóng)
+
+  // Android: đo phần khung màn hình bị bàn phím CHE THẬT, không lấy chiều cao
+  // cửa sổ trừ đỉnh bàn phím. Có máy (Android 14 trở xuống) tự co cửa sổ khi
+  // bàn phím mở -> đáy khung đã nằm trên bàn phím, nâng thêm là cộng đôi,
+  // thanh tìm kiếm lơ lửng giữa màn hình. Máy edge-to-edge (Android 15+) không
+  // co -> phần che đúng bằng bàn phím.
+  const measureKeyboardOverlap = apply => {
+    screenRef.current?.measureInWindow((_x, y, _w, h) => {
+      const top = keyboardTopRef.current;
+      if (top == null) return; // bàn phím đã đóng trong lúc đo
+      const overlap = y + h - top;
+      apply(overlap > 1 ? overlap : 0);
+    });
+  };
+
+  // Khung có thể co SAU sự kiện keyboardDidShow -> đo lại. Chỉ cho giảm: lúc
+  // bàn phím đóng, khung giãn ra trước keyboardDidHide, không được nâng thanh.
+  const onScreenLayout = () => {
+    if (Platform.OS !== 'android' || keyboardTopRef.current == null) return;
+    measureKeyboardOverlap(overlap =>
+      setKeyboardInset(prev => Math.min(prev, overlap)),
+    );
+  };
+
   useEffect(() => {
     const isIOS = Platform.OS === 'ios';
     const update = (value, e) => {
@@ -564,20 +590,24 @@ export function Detail5() {
     };
     const showSub = Keyboard.addListener(
       isIOS ? 'keyboardWillShow' : 'keyboardDidShow',
-      e =>
+      e => {
         // Tính từ đỉnh bàn phím (screenY), không từ height: Android
         // (edge-to-edge) trả height KHÔNG gồm thanh điều hướng -> thiếu.
-        update(
-          Math.max(
-            0,
-            Dimensions.get('window').height - e.endCoordinates.screenY,
-          ),
-          e,
-        ),
+        const top = e.endCoordinates.screenY;
+        keyboardTopRef.current = top;
+        if (isIOS) {
+          update(Math.max(0, Dimensions.get('window').height - top), e);
+        } else {
+          measureKeyboardOverlap(setKeyboardInset);
+        }
+      },
     );
     const hideSub = Keyboard.addListener(
       isIOS ? 'keyboardWillHide' : 'keyboardDidHide',
-      e => update(0, e),
+      e => {
+        keyboardTopRef.current = null;
+        update(0, e);
+      },
     );
     return () => {
       showSub.remove();
@@ -1709,7 +1739,12 @@ export function Detail5() {
         // tắt: thanh tìm kiếm tự nâng theo bàn phím (keyboardInset)
         enabled={false}
       >
-        <View style={{ flex: 1, position: 'relative' }}>
+        <View
+          ref={screenRef}
+          collapsable={false}
+          onLayout={onScreenLayout}
+          style={{ flex: 1, position: 'relative' }}
+        >
           <View
             style={{
               top: 0,
