@@ -25,7 +25,7 @@ export function parseAppendixTitle(key) {
   // (3a), hoặc 1 chữ cái IN HOA kiểu tiêu chuẩn "Phụ lục A/B/D" (TT 217/2026/TT-BQP)
   // — chữ cái so phân biệt hoa thường nên "Phụ lục và …" không bị nhận nhầm.
   const pl = head.match(
-    /^([Pp][Hh][ỤụUu]\s*[Ll][ỤụUu][Cc](?:\s+(?:[IVXLC]+|\d+[a-zđ]*|[A-ZĐ])(?=[\s.]|$))?)\.?\s*(.*)$/u,
+    /^([Pp][Hh][ỤụUu]\s*[Ll][ỤụUu][Cc](?:\s+(?:[IVXLC]+|\d+[a-zđ]*|[A-ZĐ])(?:\.(?:[A-ZĐ]|\d+)(?=[\s.]|$))*(?=[\s.]|$))?)\.?\s*(.*)$/u,
   );
   if (pl) {
     return {
